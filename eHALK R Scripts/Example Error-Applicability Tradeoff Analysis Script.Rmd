@@ -1,0 +1,492 @@
+---
+title: "Example Error-Applicability Tradeoff Analysis Script"
+author: "Matthew Woo"
+date: "2026-02-17"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+# Import needed libraries
+knitr::opts_chunk$set(echo = TRUE)
+rm(list = ls())
+gc()
+library(tidyverse)
+library(merTools)
+library(dplyr)
+install_github("USEPA/StreamCatTools", build_vignettes=FALSE)
+library(StreamCatTools)
+library(here)
+library(skimr)
+library(knitr)
+library(naniar)
+library(janitor)
+library(ggExtra)
+library(infer)
+library(binom)
+library(epitools)
+library(car)
+library(kableExtra)
+library(dlookr)
+library(broom)
+library(boot)
+library(vegan)
+library(readxl)
+library(labdsv)
+library(lme4)
+library(ggcorrplot)
+library(factoextra)
+library(cluster)
+library(fdm2id)
+library(flexclust)
+library(Hmisc)
+library(corrplot)
+library(ggrepel)
+library(sjPlot)
+library(partR2)
+library(performance)
+library(rstatix)
+library(coin)
+library(vcd)
+library(emmeans)
+library(remotes)
+library(devtools)
+library(patchwork)
+library(gridExtra)
+library(nicheROVER)
+library(SIBER)
+library(MASS)
+library(rjags)
+library(brms)
+library(purrr)
+library(ellipse)
+library(minpack.lm)
+library(FSA)
+library(mclust)
+library(deSolve)
+```
+
+```{r}
+HALKData <- read_csv("Filename") # Import fish records
+```
+
+```{r}
+# Filter length records within lakes used for accuracy analyses to not include those beyond the length limits of the aged subset
+HALKData <- HALKData %>%
+  group_by(COMID) %>%
+  mutate(
+    has_Y = any(InputData == "Y"),
+
+    min_len_Y = if (has_Y[1]) {
+      min(`length_1`[InputData == "Y"], na.rm = TRUE)
+    } else {
+      NA_real_
+    },
+
+    max_len_Y = if (has_Y[1]) {
+      max(`length_1`[InputData == "Y"], na.rm = TRUE)
+    } else {
+      NA_real_
+    }
+  ) %>%
+  ungroup() %>%
+  filter(
+    InputData == "Y" |
+    !has_Y |
+    (`length_1` >= min_len_Y & `length_1` <= max_len_Y)
+  ) %>%
+  dplyr::select(-has_Y, -min_len_Y, -max_len_Y)
+```
+
+```{r}
+Clust <- read_csv("Filename") %>%
+  dplyr::select(-...1) %>%
+  rename(COMID = comid) # Import desirec clustering file, with COMIDs as rows and clustering levels as columns
+```
+
+```{r}
+HALKData <- HALKData %>%
+  left_join(Clust, by = "COMID") %>%
+  rename(length = length_1) # Join frames
+```
+
+```{r}
+HALKData$COMIDSim <- HALKData$COMID # Make dummy COMID variable
+```
+
+```{r}
+StructureSpecies <- filter(HALKData, InputData == "Y" & aging_structure_1 == "scale" & species_1 == "black_crappie") # Adjust as apprpriate for species-aging structure combination of interest
+```
+
+```{r}
+ApplicationData <- filter(HALKData, InputData == "N" & species_1 == "black_crappie")
+ApplicationData <- semi_join(ApplicationData, StructureSpecies, by = "COMID") # Same as above
+```
+
+```{r}
+levels_hierarchy <- c("species_1", "Cluster4", "Cluster7", "Cluster10", "Cluster15", "Cluster20", "Cluster25", "Cluster30", "Cluster35", "Cluster45", "Cluster60", "Cluster75", "Cluster100", "Cluster125", "Cluster175", "Cluster225", "Cluster300", "Cluster375", "Cluster475", "Cluster575", "Cluster725", "Cluster875", "Cluster1075", "Cluster1275", "Cluster1475", "Cluster1675", "Cluster1875", "Cluster2075", "Cluster2275", "Cluster2475", "Cluster2675", "Cluster2875", "Cluster3075", "Cluster3275", "Cluster3475", "Cluster3675", "Cluster3875", "Cluster4075", "Cluster4275", "Cluster4450", "Cluster4550", "Cluster4625", "Cluster4700", "Cluster4775", "Cluster4825", "Cluster4875", "Cluster4925", "Cluster4975", "Cluster5025",  "COMIDSim", "COMID") # Define the hierarchy of levels of interest in the HALK
+HALK <- make_halk(StructureSpecies, levels = levels_hierarchy) # Generate the HALK object
+```
+
+```{r}
+AppliedAges <- assign_ages(ApplicationData, HALK) # Estimate ages using the HALK
+```
+
+```{r}
+# Determine the number of lakes that can be age-estimated at each level, so long as they represented true data-borrowing opportunities (see manuscript for more detail on why)
+HALKLevelsTable <- AppliedAges %>%
+  distinct(COMID, species_1, .keep_all = TRUE) %>% 
+  dplyr::select(alk, alk.n) 
+HALKLevelsSummary <- HALKLevelsTable %>%
+  group_by(alk) %>%
+  summarise(Frequency = n()) %>%
+  mutate(alk = factor(alk, levels = rev(c("COMID", "COMIDSim", "Cluster5025", "Cluster4975", "Cluster4925", "Cluster4875", "Cluster4825", "Cluster4775", "Cluster4700", "Cluster4625", "Cluster4550", "Cluster4450", "Cluster4275", "Cluster4075", "Cluster3875", "Cluster3675", "Cluster3475", "Cluster3275", "Cluster3075", "Cluster2875", "Cluster2675", "Cluster2475", "Cluster2275", "Cluster2075", "Cluster1875", "Cluster1675", "Cluster1475", "Cluster1275", "Cluster1075", "Cluster875", "Cluster725", "Cluster575", "Cluster475", "Cluster375", "Cluster300", "Cluster225", "Cluster175", "Cluster125", "Cluster100", "Cluster75", "Cluster60", "Cluster45", "Cluster35", "Cluster30", "Cluster25", "Cluster20", "Cluster15", "Cluster10", "Cluster7", "Cluster4", "species_1"))))
+
+all_levels_df <- data.frame(alk = rev(c("COMID", "COMIDSim", "Cluster5025", "Cluster4975", "Cluster4925", "Cluster4875", "Cluster4825", "Cluster4775", "Cluster4700", "Cluster4625", "Cluster4550", "Cluster4450", "Cluster4275", "Cluster4075", "Cluster3875", "Cluster3675", "Cluster3475", "Cluster3275", "Cluster3075", "Cluster2875", "Cluster2675", "Cluster2475", "Cluster2275", "Cluster2075", "Cluster1875", "Cluster1675", "Cluster1475", "Cluster1275", "Cluster1075", "Cluster875", "Cluster725", "Cluster575", "Cluster475", "Cluster375", "Cluster300", "Cluster225", "Cluster175", "Cluster125", "Cluster100", "Cluster75", "Cluster60", "Cluster45", "Cluster35", "Cluster30", "Cluster25", "Cluster20", "Cluster15", "Cluster10", "Cluster7", "Cluster4", "species_1")))
+
+HALKLevelsSummary <- HALKLevelsTable %>%
+  group_by(alk) %>%
+  summarise(Frequency = n()) %>%
+  right_join(all_levels_df, by = "alk") %>%
+  mutate(
+    Frequency = ifelse(is.na(Frequency), 0, Frequency),  
+    CutType_K = case_when(
+      alk == "species_1" ~ 1,  
+      alk == "COMID" ~ 5054,    
+      TRUE ~ as.numeric(gsub("Cluster", "", alk)))) %>%
+  arrange(desc(CutType_K)) %>%
+  mutate(Cumulative = cumsum(Frequency)) %>%
+  dplyr::select(-alk, -Frequency) 
+
+HALKLevelsSummary <- HALKLevelsSummary[-51,]
+
+view(HALKLevelsSummary)
+```
+
+```{r}
+OutputFiltered <- AppliedAges %>%
+  filter(alk == "COMID") %>%
+  rename(COMID_age = est.age) %>%
+  dplyr::select(-alk, -alk.n) # Filter for error analysis those lakes for which length records could be age-estimated using lake level keys, a gold standard
+```
+
+```{r}
+# Generate a number of reductions equivalent to the number of levels you define in your HALK; the first is simply a simulation of lake-level error 
+Reduction1 <- make_halk(StructureSpecies, levels = c("COMIDSim"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction1)
+OutputFiltered <- OutputFiltered %>%
+  rename(COMIDSim_age = est.age) %>%
+  dplyr::select(-alk, -alk.n) 
+
+Reduction2 <- make_halk(StructureSpecies, levels = c("Cluster5025"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction2)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster5025_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction3 <- make_halk(StructureSpecies, levels = c("Cluster4975"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction3)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster4975_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction4 <- make_halk(StructureSpecies, levels = c("Cluster4925"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction4)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster4925_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction5 <- make_halk(StructureSpecies, levels = c("Cluster4875"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction5)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster4875_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction6 <- make_halk(StructureSpecies, levels = c("Cluster4825"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction6)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster4825_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction7 <- make_halk(StructureSpecies, levels = c("Cluster4775"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction7)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster4775_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction8 <- make_halk(StructureSpecies, levels = c("Cluster4700"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction8)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster4700_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction9 <- make_halk(StructureSpecies, levels = c("Cluster4625"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction9)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster4625_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction10 <- make_halk(StructureSpecies, levels = c("Cluster4550"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction10)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster4550_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction11 <- make_halk(StructureSpecies, levels = c("Cluster4450"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction11)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster4450_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction12 <- make_halk(StructureSpecies, levels = c("Cluster4275"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction12)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster4275_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction13 <- make_halk(StructureSpecies, levels = c("Cluster4075"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction13)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster4075_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction14 <- make_halk(StructureSpecies, levels = c("Cluster3875"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction14)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster3875_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction15 <- make_halk(StructureSpecies, levels = c("Cluster3675"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction15)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster3675_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction16 <- make_halk(StructureSpecies, levels = c("Cluster3475"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction16)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster3475_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction17 <- make_halk(StructureSpecies, levels = c("Cluster3275"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction17)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster3275_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction18 <- make_halk(StructureSpecies, levels = c("Cluster3075"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction18)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster3075_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction19 <- make_halk(StructureSpecies, levels = c("Cluster2875"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction19)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster2875_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction20 <- make_halk(StructureSpecies, levels = c("Cluster2675"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction20)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster2675_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction21 <- make_halk(StructureSpecies, levels = c("Cluster2475"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction21)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster2475_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction22 <- make_halk(StructureSpecies, levels = c("Cluster2275"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction22)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster2275_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction23 <- make_halk(StructureSpecies, levels = c("Cluster2075"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction23)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster2075_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction24 <- make_halk(StructureSpecies, levels = c("Cluster1875"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction24)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster1875_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction25 <- make_halk(StructureSpecies, levels = c("Cluster1675"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction25)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster1675_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction26 <- make_halk(StructureSpecies, levels = c("Cluster1475"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction26)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster1475_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction27 <- make_halk(StructureSpecies, levels = c("Cluster1275"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction27)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster1275_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction28 <- make_halk(StructureSpecies, levels = c("Cluster1075"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction28)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster1075_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction29 <- make_halk(StructureSpecies, levels = c("Cluster875"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction29)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster875_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction30 <- make_halk(StructureSpecies, levels = c("Cluster725"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction30)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster725_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction31 <- make_halk(StructureSpecies, levels = c("Cluster575"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction31)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster575_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction32 <- make_halk(StructureSpecies, levels = c("Cluster475"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction32)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster475_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction33 <- make_halk(StructureSpecies, levels = c("Cluster375"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction33)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster375_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction34 <- make_halk(StructureSpecies, levels = c("Cluster300"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction34)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster300_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction35 <- make_halk(StructureSpecies, levels = c("Cluster225"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction35)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster225_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction36 <- make_halk(StructureSpecies, levels = c("Cluster175"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction36)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster175_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction37 <- make_halk(StructureSpecies, levels = c("Cluster125"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction37)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster125_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction38 <- make_halk(StructureSpecies, levels = c("Cluster100"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction38)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster100_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction39 <- make_halk(StructureSpecies, levels = c("Cluster75"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction39)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster75_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction40 <- make_halk(StructureSpecies, levels = c("Cluster60"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction40)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster60_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction41 <- make_halk(StructureSpecies, levels = c("Cluster45"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction41)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster45_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction42 <- make_halk(StructureSpecies, levels = c("Cluster35"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction42)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster35_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction43 <- make_halk(StructureSpecies, levels = c("Cluster30"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction43)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster30_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction44 <- make_halk(StructureSpecies, levels = c("Cluster25"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction44)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster25_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction45 <- make_halk(StructureSpecies, levels = c("Cluster20"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction45)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster20_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction46 <- make_halk(StructureSpecies, levels = c("Cluster15"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction46)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster15_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction47 <- make_halk(StructureSpecies, levels = c("Cluster10"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction47)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster10_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction48 <- make_halk(StructureSpecies, levels = c("Cluster7"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction48)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster7_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction49 <- make_halk(StructureSpecies, levels = c("Cluster4"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction49)
+OutputFiltered <- OutputFiltered %>%
+  rename(Cluster4_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+
+Reduction50 <- make_halk(StructureSpecies, levels = c("species_1"))
+OutputFiltered <- assign_ages(OutputFiltered, Reduction50)
+OutputFiltered <- OutputFiltered %>%
+  rename(species_1_age = est.age) %>%
+  dplyr::select(-alk, -alk.n)
+```
+
+```{r}
+# Make a final frame showing the RMSE values associated with each level
+levels <- c("COMIDSim", "Cluster5025", "Cluster4975", "Cluster4925", "Cluster4875", 
+            "Cluster4825", "Cluster4775", "Cluster4700", "Cluster4625", "Cluster4550", 
+            "Cluster4450", "Cluster4275", "Cluster4075", "Cluster3875", "Cluster3675", 
+            "Cluster3475", "Cluster3275", "Cluster3075", "Cluster2875", "Cluster2675", 
+            "Cluster2475", "Cluster2275", "Cluster2075", "Cluster1875", "Cluster1675", 
+            "Cluster1475", "Cluster1275", "Cluster1075", "Cluster875", "Cluster725", 
+            "Cluster575", "Cluster475", "Cluster375", "Cluster300", "Cluster225", "Cluster175", 
+            "Cluster125", "Cluster100", "Cluster75", "Cluster60", "Cluster45", "Cluster35", 
+            "Cluster30", "Cluster25", "Cluster20", "Cluster15", "Cluster10", "Cluster7", "Cluster4", "species_1")
+
+rmse_results_df <- map_dfr(levels, function(level) {
+  rmse_val <- rmse(OutputFiltered$COMID_age, OutputFiltered[[paste0(level, "_age")]])
+  tibble(level = level, rmse = rmse_val)
+})
+```
+

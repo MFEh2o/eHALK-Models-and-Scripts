@@ -1,0 +1,258 @@
+---
+title: "Growth-Based Simulation (Optimal Tradeoff Scenario) Script"
+author: "Matthew Woo"
+date: "2026-02-17"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+# Import needed libraries
+knitr::opts_chunk$set(echo = TRUE)
+rm(list = ls())
+gc()
+library(tidyverse)
+library(merTools)
+library(dplyr)
+install_github("USEPA/StreamCatTools", build_vignettes=FALSE)
+library(StreamCatTools)
+library(here)
+library(skimr)
+library(knitr)
+library(naniar)
+library(janitor)
+library(ggExtra)
+library(infer)
+library(binom)
+library(epitools)
+library(car)
+library(kableExtra)
+library(dlookr)
+library(broom)
+library(boot)
+library(vegan)
+library(readxl)
+library(labdsv)
+library(lme4)
+library(ggcorrplot)
+library(factoextra)
+library(cluster)
+library(fdm2id)
+library(flexclust)
+library(Hmisc)
+library(corrplot)
+library(ggrepel)
+library(sjPlot)
+library(partR2)
+library(performance)
+library(rstatix)
+library(coin)
+library(vcd)
+library(emmeans)
+library(remotes)
+library(devtools)
+library(patchwork)
+library(gridExtra)
+library(nicheROVER)
+library(SIBER)
+library(MASS)
+library(rjags)
+library(brms)
+library(purrr)
+library(ellipse)
+library(minpack.lm)
+library(FSA)
+library(mclust)
+library(deSolve)
+```
+
+```{r}
+HALKData <- read_csv("Filename") # Import fish records
+```
+
+```{r}
+COMID_list <- HALKData %>%
+  distinct(COMID) # Compile distinct COMIDs
+```
+
+```{r}
+age_chunks <- lapply(1:28, function(a) {
+  HALKData %>%
+    filter(species_1 == "yellow_perch", aging_structure_1 == "otolith", age == a) %>% # Adjust as desired
+    group_by(COMID) %>%
+    summarise(!!paste0("Mean_Age", a, "_Length") := mean(length, na.rm = TRUE), .groups = "drop")
+}) # Generation of age dataframe
+
+merged_data <- reduce(age_chunks, full_join, by = "COMID")
+```
+
+```{r}
+Lengthlist <- COMID_list %>%
+  left_join(merged_data, by = "COMID") # Join to COMID frame as columns
+```
+
+```{r}
+ImputedLengths <- Lengthlist %>%
+  mutate(across(everything(), ~ replace_na(., mean(., na.rm = TRUE)))) %>%
+  filter_all(all_vars(!is.infinite(.))) # Impute where missing lengths exist
+```
+
+```{r}
+ImputedLengths_RowsOnly <- ImputedLengths %>%
+  dplyr::select(-COMID) 
+```
+
+```{r}
+ImputedLengths_RowsOnlyScaled <- ImputedLengths_RowsOnly%>%
+  mutate(across(where(is.numeric), scale))
+
+Length_EU_distance_matrix <- dist(ImputedLengths_RowsOnlyScaled, method = 'euclidean') # Construction of Euclidean distance matrix
+
+LengthHierarchicalTest <- hclust(Length_EU_distance_matrix, method = 'complete') # Development of dendrogram
+```
+
+```{r}
+# Clustering factors at 48 candidate levels, which appends as columns on COMID_list
+Cluster4 <- cutree(LengthHierarchicalTest, k = 4)
+COMID_list$Cluster4 <- Cluster4
+
+Cluster7 <- cutree(LengthHierarchicalTest, k = 7) 
+COMID_list$Cluster7 <- Cluster7
+
+Cluster10 <- cutree(LengthHierarchicalTest, k = 10) 
+COMID_list$Cluster10 <- Cluster10
+
+Cluster15 <- cutree(LengthHierarchicalTest, k = 15) 
+COMID_list$Cluster15 <- Cluster15
+
+Cluster20 <- cutree(LengthHierarchicalTest, k = 20) 
+COMID_list$Cluster20 <- Cluster20
+
+Cluster25 <- cutree(LengthHierarchicalTest, k = 25)
+COMID_list$Cluster25 <- Cluster25
+
+Cluster30 <- cutree(LengthHierarchicalTest, k = 30) 
+COMID_list$Cluster30 <- Cluster30
+
+Cluster35 <- cutree(LengthHierarchicalTest, k = 35) 
+COMID_list$Cluster35 <- Cluster25
+
+Cluster45 <- cutree(LengthHierarchicalTest, k = 45) 
+COMID_list$Cluster45 <- Cluster45
+
+Cluster60 <- cutree(LengthHierarchicalTest, k = 60) 
+COMID_list$Cluster60 <- Cluster60
+
+Cluster75 <- cutree(LengthHierarchicalTest, k = 75) 
+COMID_list$Cluster75 <- Cluster75
+
+Cluster100 <- cutree(LengthHierarchicalTest, k = 100) 
+COMID_list$Cluster100 <- Cluster100
+
+Cluster125 <- cutree(LengthHierarchicalTest, k = 125) 
+COMID_list$Cluster125 <- Cluster125
+
+Cluster175 <- cutree(LengthHierarchicalTest, k = 175) 
+COMID_list$Cluster175 <- Cluster175
+
+Cluster225 <- cutree(LengthHierarchicalTest, k = 225) 
+COMID_list$Cluster225 <- Cluster225
+
+Cluster300 <- cutree(LengthHierarchicalTest, k = 300) 
+COMID_list$Cluster300 <- Cluster300
+
+Cluster375 <- cutree(LengthHierarchicalTest, k = 375) 
+COMID_list$Cluster375 <- Cluster375
+
+Cluster475 <- cutree(LengthHierarchicalTest, k = 475) 
+COMID_list$Cluster475 <- Cluster475
+
+Cluster575 <- cutree(LengthHierarchicalTest, k = 575) 
+COMID_list$Cluster575 <- Cluster575
+
+Cluster725 <- cutree(LengthHierarchicalTest, k = 725) 
+COMID_list$Cluster725 <- Cluster725
+
+Cluster875 <- cutree(LengthHierarchicalTest, k = 875) 
+COMID_list$Cluster875 <- Cluster875
+
+Cluster1075 <- cutree(LengthHierarchicalTest, k = 1075)   
+COMID_list$Cluster1075 <- Cluster1075 
+
+Cluster1275 <- cutree(LengthHierarchicalTest, k = 1275)  
+COMID_list$Cluster1275 <- Cluster1275
+
+Cluster1475 <- cutree(LengthHierarchicalTest, k = 1475)  
+COMID_list$Cluster1475 <- Cluster1475
+
+Cluster1675 <- cutree(LengthHierarchicalTest, k = 1675)  
+COMID_list$Cluster1675 <- Cluster1675
+
+Cluster1875 <- cutree(LengthHierarchicalTest, k = 1875)  
+COMID_list$Cluster1875 <- Cluster1875
+
+Cluster2075 <- cutree(LengthHierarchicalTest, k = 2075)  
+COMID_list$Cluster2075 <- Cluster2075
+
+Cluster2275 <- cutree(LengthHierarchicalTest, k = 2275) 
+COMID_list$Cluster2275 <- Cluster2275
+
+Cluster2475 <- cutree(LengthHierarchicalTest, k = 2475) 
+COMID_list$Cluster2475 <- Cluster2475
+
+Cluster2675 <- cutree(LengthHierarchicalTest, k = 2675) 
+COMID_list$Cluster2675 <- Cluster2675
+
+Cluster2875 <- cutree(LengthHierarchicalTest, k = 2875) 
+COMID_list$Cluster2875 <- Cluster2875
+
+Cluster3075 <- cutree(LengthHierarchicalTest, k = 3075) 
+COMID_list$Cluster3075 <- Cluster3075
+
+Cluster3275 <- cutree(LengthHierarchicalTest, k = 3275) 
+COMID_list$Cluster3275 <- Cluster3275
+
+Cluster3475 <- cutree(LengthHierarchicalTest, k = 3475)  
+COMID_list$Cluster3475 <- Cluster3475
+
+Cluster3675 <- cutree(LengthHierarchicalTest, k = 3675) 
+COMID_list$Cluster3675 <- Cluster3675
+
+Cluster3875 <- cutree(LengthHierarchicalTest, k = 3875)  
+COMID_list$Cluster3875 <- Cluster3875
+
+Cluster4075 <- cutree(LengthHierarchicalTest, k = 4075) 
+COMID_list$Cluster4075 <- Cluster4075
+
+Cluster4275 <- cutree(LengthHierarchicalTest, k = 4275)  
+COMID_list$Cluster4275 <- Cluster4275
+
+Cluster4450 <- cutree(LengthHierarchicalTest, k = 4450) 
+COMID_list$Cluster4450 <- Cluster4450
+
+Cluster4550 <- cutree(LengthHierarchicalTest, k = 4550) 
+COMID_list$Cluster4550 <- Cluster4550
+
+Cluster4625 <- cutree(LengthHierarchicalTest, k = 4625)  
+COMID_list$Cluster4625 <- Cluster4625
+
+Cluster4700 <- cutree(LengthHierarchicalTest, k = 4700)   
+COMID_list$Cluster4700 <- Cluster4700
+
+Cluster4775 <- cutree(LengthHierarchicalTest, k = 4775)   
+COMID_list$Cluster4775 <- Cluster4775
+
+Cluster4825 <- cutree(LengthHierarchicalTest, k = 4825)  
+COMID_list$Cluster4825 <- Cluster4825
+
+Cluster4875 <- cutree(LengthHierarchicalTest, k = 4875)  
+COMID_list$Cluster4875 <- Cluster4875
+
+Cluster4925 <- cutree(LengthHierarchicalTest, k = 4925)   
+COMID_list$Cluster4925 <- Cluster4925
+
+Cluster4975 <- cutree(LengthHierarchicalTest, k = 4975)  
+COMID_list$Cluster4975 <- Cluster4975
+
+Cluster5025 <- cutree(LengthHierarchicalTest, k = 5025) 
+COMID_list$Cluster5025 <- Cluster5025
+```

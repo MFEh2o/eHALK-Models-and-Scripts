@@ -1,0 +1,265 @@
+---
+title: "Environmental Data Loading + Example Lake Clustering Script"
+author: "Matthew Woo"
+date: "2026-02-17"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+# Import needed libraries
+knitr::opts_chunk$set(echo = TRUE)
+rm(list = ls())
+gc()
+library(tidyverse)
+library(merTools)
+library(dplyr)
+install_github("USEPA/StreamCatTools", build_vignettes=FALSE)
+library(StreamCatTools)
+library(here)
+library(skimr)
+library(knitr)
+library(naniar)
+library(janitor)
+library(ggExtra)
+library(infer)
+library(binom)
+library(epitools)
+library(car)
+library(kableExtra)
+library(dlookr)
+library(broom)
+library(boot)
+library(vegan)
+library(readxl)
+library(labdsv)
+library(lme4)
+library(ggcorrplot)
+library(factoextra)
+library(cluster)
+library(fdm2id)
+library(flexclust)
+library(Hmisc)
+library(corrplot)
+library(ggrepel)
+library(sjPlot)
+library(partR2)
+library(performance)
+library(rstatix)
+library(coin)
+library(vcd)
+library(emmeans)
+library(remotes)
+library(devtools)
+library(patchwork)
+library(gridExtra)
+library(nicheROVER)
+library(SIBER)
+library(MASS)
+library(rjags)
+library(brms)
+library(purrr)
+library(ellipse)
+library(minpack.lm)
+library(FSA)
+library(mclust)
+library(deSolve)
+```
+
+```{r}
+GrandFishData <- read_csv("Filename") # Import fish records
+```
+
+```{r}
+COMID_list <- GrandFishData %>%
+  distinct(COMID) # Compile distinct COMIDs
+```
+
+```{r}
+COMID_data <- lc_get_data(metric = "RdDens, CBNF, Fert, Manure, Runoff, Precip8110, Tmin8110, Tmean8110, Tmax8110, Om, Perm, WetIndex, Elev, WtDep, Rckdep, Pestic97, PopDen2010, PctUrbLo2001, PctUrbLo2004, PctUrbLo2006, PctUrbLo2008, PctUrbLo2011, PctUrbLo2013, PctUrbLo2016, PctUrbLo2019, PctUrbMd2001, PctUrbMd2004, PctUrbMd2006, PctUrbMd2008, PctUrbMd2011, PctUrbMd2013, PctUrbMd2016, PctUrbMd2019, PctUrbHi2001, PctUrbHi2004, PctUrbHi2006, PctUrbHi2008, PctUrbHi2011, PctUrbHi2013, PctUrbHi2016, PctUrbHi2019, PctImp2001, PctImp2004, PctImp2006, PctImp2008, PctImp2011, PctImp2013, PctImp2016, PctImp2019, PctAgSlp102001, PctAgSlp102004, PctAgSlp102006, PctAgSlp102008, PctAgSlp102011, PctAgSlp102013, PctAgSlp102016, PctAgSlp102019, PctAgSlp202001, PctAgSlp202004, PctAgSlp202006, PctAgSlp202008, PctAgSlp202011, PctAgSlp202013, PctAgSlp202016, PctAgSlp202019, PctHbWet2001, PctHbWet2004, PctHbWet2006, PctHbWet2008, PctHbWet2011, PctHbWet2013, PctHbWet2016, PctHbWet2019, PctWdWet2001, PctWdWet2004, PctWdWet2006, PctWdWet2008, PctWdWet2011, PctWdWet2013, PctWdWet2016, PctWdWet2019, PctMxFst2001, PctMxFst2004, PctMxFst2006, PctMxFst2008, PctMxFst2011, PctMxFst2013, PctMxFst2016, PctMxFst2019, PctDecid2001, PctDecid2004, PctDecid2006, PctDecid2008, PctDecid2011, PctDecid2013, PctDecid2016, PctDecid2019, PctConif2001, PctConif2004, PctConif2006, PctConif2008, PctConif2011, PctConif2013, PctConif2016, PctConif2019, PctBl2001, PctBl2004, PctBl2006, PctBl2008, PctBl2011, PctBl2013, PctBl2016, PctBl2019, PctShrb2001, PctShrb2004, PctShrb2006, PctShrb2008, PctShrb2011, PctShrb2013, PctShrb2016, PctShrb2019, PctCrop2001, PctCrop2004, PctCrop2006, PctCrop2008, PctCrop2011, PctCrop2013, PctCrop2016, PctCrop2019, PctGrs2001, PctGrs2004, PctGrs2006, PctGrs2008, PctGrs2011, PctGrs2013, PctGrs2016, PctGrs2019", aoi = "watershed", comid = COMID_list$COMID) # Obtaining environmental metrics; adjust as desired and average by year as desired
+```
+
+```{r}
+Full_Lake_PCA_data <- read_csv("Filename") %>%
+  dplyr::select(-...1)
+
+Full_Lake_PCA_data <- Full_Lake_PCA_data %>%
+  mutate(across(everything(), ~ replace_na(., mean(., na.rm = TRUE)))) %>%
+  filter_all(all_vars(!is.infinite(.))) # Importing final environmental data associated with COMIDs, such as the csv found in the repo, or use above after averaging by year appropriately
+```
+
+```{r}
+COMID_list <- Full_Lake_PCA_data %>%
+  dplyr::select(comid)
+
+Limited_Lake_PCA_Data <- Full_Lake_PCA_data %>%
+  dplyr::select(comid, COMID_meandepth, COMID_maxdepth, latitude, AREASQM, SDI, DrainageRat, tmean8110ws, tmax8110ws, tmin8110ws, fertws) # Defining environmental parameters to be included in model; adjust as desired
+```
+
+```{r}
+Limited_Lake_PCA_Data_rows_only <- Limited_Lake_PCA_Data %>%
+  dplyr::select(-comid)
+```
+
+```{r}
+Limited_Lake_PCA_Data_rows_only_scaled <- Limited_Lake_PCA_Data_rows_only %>%
+  mutate(across(where(is.numeric), scale))
+
+Limited_EU_distance_matrix <- dist(Limited_Lake_PCA_Data_rows_only_scaled, method = 'euclidean') # Construction of Euclidean distance matrix
+
+LimitedHierarchicalTest <- hclust(Limited_EU_distance_matrix, method = 'complete') # Development of dendrogram
+```
+
+```{r}
+# Clustering factors at 48 candidate levels, which appends as columns on COMID_list
+Cluster4 <- cutree(LatHierarchicalTest, k = 4)
+COMID_list$Cluster4 <- Cluster4
+
+Cluster7 <- cutree(LatHierarchicalTest, k = 7) 
+COMID_list$Cluster7 <- Cluster7
+
+Cluster10 <- cutree(LatHierarchicalTest, k = 10) 
+COMID_list$Cluster10 <- Cluster10
+
+Cluster15 <- cutree(LatHierarchicalTest, k = 15) 
+COMID_list$Cluster15 <- Cluster15
+
+Cluster20 <- cutree(LatHierarchicalTest, k = 20) 
+COMID_list$Cluster20 <- Cluster20
+
+Cluster25 <- cutree(LatHierarchicalTest, k = 25)
+COMID_list$Cluster25 <- Cluster25
+
+Cluster30 <- cutree(LatHierarchicalTest, k = 30) 
+COMID_list$Cluster30 <- Cluster30
+
+Cluster35 <- cutree(LatHierarchicalTest, k = 35) 
+COMID_list$Cluster35 <- Cluster25
+
+Cluster45 <- cutree(LatHierarchicalTest, k = 45) 
+COMID_list$Cluster45 <- Cluster45
+
+Cluster60 <- cutree(LatHierarchicalTest, k = 60) 
+COMID_list$Cluster60 <- Cluster60
+
+Cluster75 <- cutree(LatHierarchicalTest, k = 75) 
+COMID_list$Cluster75 <- Cluster75
+
+Cluster100 <- cutree(LatHierarchicalTest, k = 100) 
+COMID_list$Cluster100 <- Cluster100
+
+Cluster125 <- cutree(LatHierarchicalTest, k = 125) 
+COMID_list$Cluster125 <- Cluster125
+
+Cluster175 <- cutree(LatHierarchicalTest, k = 175) 
+COMID_list$Cluster175 <- Cluster175
+
+Cluster225 <- cutree(LatHierarchicalTest, k = 225) 
+COMID_list$Cluster225 <- Cluster225
+
+Cluster300 <- cutree(LatHierarchicalTest, k = 300) 
+COMID_list$Cluster300 <- Cluster300
+
+Cluster375 <- cutree(LatHierarchicalTest, k = 375) 
+COMID_list$Cluster375 <- Cluster375
+
+Cluster475 <- cutree(LatHierarchicalTest, k = 475) 
+COMID_list$Cluster475 <- Cluster475
+
+Cluster575 <- cutree(LatHierarchicalTest, k = 575) 
+COMID_list$Cluster575 <- Cluster575
+
+Cluster725 <- cutree(LatHierarchicalTest, k = 725) 
+COMID_list$Cluster725 <- Cluster725
+
+Cluster875 <- cutree(LatHierarchicalTest, k = 875) 
+COMID_list$Cluster875 <- Cluster875
+
+Cluster1075 <- cutree(LatHierarchicalTest, k = 1075)   
+COMID_list$Cluster1075 <- Cluster1075 
+
+Cluster1275 <- cutree(LatHierarchicalTest, k = 1275)  
+COMID_list$Cluster1275 <- Cluster1275
+
+Cluster1475 <- cutree(LatHierarchicalTest, k = 1475)  
+COMID_list$Cluster1475 <- Cluster1475
+
+Cluster1675 <- cutree(LatHierarchicalTest, k = 1675)  
+COMID_list$Cluster1675 <- Cluster1675
+
+Cluster1875 <- cutree(LatHierarchicalTest, k = 1875)  
+COMID_list$Cluster1875 <- Cluster1875
+
+Cluster2075 <- cutree(LatHierarchicalTest, k = 2075)  
+COMID_list$Cluster2075 <- Cluster2075
+
+Cluster2275 <- cutree(LatHierarchicalTest, k = 2275) 
+COMID_list$Cluster2275 <- Cluster2275
+
+Cluster2475 <- cutree(LatHierarchicalTest, k = 2475) 
+COMID_list$Cluster2475 <- Cluster2475
+
+Cluster2675 <- cutree(LatHierarchicalTest, k = 2675) 
+COMID_list$Cluster2675 <- Cluster2675
+
+Cluster2875 <- cutree(LatHierarchicalTest, k = 2875) 
+COMID_list$Cluster2875 <- Cluster2875
+
+Cluster3075 <- cutree(LatHierarchicalTest, k = 3075) 
+COMID_list$Cluster3075 <- Cluster3075
+
+Cluster3275 <- cutree(LatHierarchicalTest, k = 3275) 
+COMID_list$Cluster3275 <- Cluster3275
+
+Cluster3475 <- cutree(LatHierarchicalTest, k = 3475)  
+COMID_list$Cluster3475 <- Cluster3475
+
+Cluster3675 <- cutree(LatHierarchicalTest, k = 3675) 
+COMID_list$Cluster3675 <- Cluster3675
+
+Cluster3875 <- cutree(LatHierarchicalTest, k = 3875)  
+COMID_list$Cluster3875 <- Cluster3875
+
+Cluster4075 <- cutree(LatHierarchicalTest, k = 4075) 
+COMID_list$Cluster4075 <- Cluster4075
+
+Cluster4275 <- cutree(LatHierarchicalTest, k = 4275)  
+COMID_list$Cluster4275 <- Cluster4275
+
+Cluster4450 <- cutree(LatHierarchicalTest, k = 4450) 
+COMID_list$Cluster4450 <- Cluster4450
+
+Cluster4550 <- cutree(LatHierarchicalTest, k = 4550) 
+COMID_list$Cluster4550 <- Cluster4550
+
+Cluster4625 <- cutree(LatHierarchicalTest, k = 4625)  
+COMID_list$Cluster4625 <- Cluster4625
+
+Cluster4700 <- cutree(LatHierarchicalTest, k = 4700)   
+COMID_list$Cluster4700 <- Cluster4700
+
+Cluster4775 <- cutree(LatHierarchicalTest, k = 4775)   
+COMID_list$Cluster4775 <- Cluster4775
+
+Cluster4825 <- cutree(LatHierarchicalTest, k = 4825)  
+COMID_list$Cluster4825 <- Cluster4825
+
+Cluster4875 <- cutree(LatHierarchicalTest, k = 4875)  
+COMID_list$Cluster4875 <- Cluster4875
+
+Cluster4925 <- cutree(LatHierarchicalTest, k = 4925)   
+COMID_list$Cluster4925 <- Cluster4925
+
+Cluster4975 <- cutree(LatHierarchicalTest, k = 4975)  
+COMID_list$Cluster4975 <- Cluster4975
+
+Cluster5025 <- cutree(LatHierarchicalTest, k = 5025) 
+COMID_list$Cluster5025 <- Cluster5025
+```
+```
+
+
+
+
+
+
+

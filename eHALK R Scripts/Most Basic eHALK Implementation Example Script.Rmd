@@ -1,0 +1,133 @@
+---
+title: "Most Basic eHALK Implementation Example Script"
+author: "Matthew Woo"
+date: "2026-02-17"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+# Import needed libraries
+knitr::opts_chunk$set(echo = TRUE)
+rm(list = ls())
+gc()
+library(tidyverse)
+library(merTools)
+library(dplyr)
+install_github("USEPA/StreamCatTools", build_vignettes=FALSE)
+library(StreamCatTools)
+library(here)
+library(skimr)
+library(knitr)
+library(naniar)
+library(janitor)
+library(ggExtra)
+library(infer)
+library(binom)
+library(epitools)
+library(car)
+library(kableExtra)
+library(dlookr)
+library(broom)
+library(boot)
+library(vegan)
+library(readxl)
+library(labdsv)
+library(lme4)
+library(ggcorrplot)
+library(factoextra)
+library(cluster)
+library(fdm2id)
+library(flexclust)
+library(Hmisc)
+library(corrplot)
+library(ggrepel)
+library(sjPlot)
+library(partR2)
+library(performance)
+library(rstatix)
+library(coin)
+library(vcd)
+library(emmeans)
+library(remotes)
+library(devtools)
+library(patchwork)
+library(gridExtra)
+library(nicheROVER)
+library(SIBER)
+library(MASS)
+library(rjags)
+library(brms)
+library(purrr)
+library(ellipse)
+library(minpack.lm)
+library(FSA)
+library(mclust)
+library(deSolve)
+```
+
+```{r}
+HALKData <- read_csv("Filename") # Import fish records
+```
+
+```{r}
+# Filter length records within lakes used for accuracy analyses to not include those beyond the length limits of the aged subset
+HALKData <- HALKData %>%
+  group_by(COMID) %>%
+  mutate(
+    has_Y = any(InputData == "Y"),
+
+    min_len_Y = if (has_Y[1]) {
+      min(`length_1`[InputData == "Y"], na.rm = TRUE)
+    } else {
+      NA_real_
+    },
+
+    max_len_Y = if (has_Y[1]) {
+      max(`length_1`[InputData == "Y"], na.rm = TRUE)
+    } else {
+      NA_real_
+    }
+  ) %>%
+  ungroup() %>%
+  filter(
+    InputData == "Y" |
+    !has_Y |
+    (`length_1` >= min_len_Y & `length_1` <= max_len_Y)
+  ) %>%
+  dplyr::select(-has_Y, -min_len_Y, -max_len_Y)
+```
+
+```{r}
+Clust <- read_csv("Filename") %>%
+  dplyr::select(-...1) %>%
+  rename(COMID = comid) # Import desirec clustering file, with COMIDs as rows and clustering levels as columns
+```
+
+```{r}
+HALKData <- HALKData %>%
+  left_join(Clust, by = "COMID") %>%
+  rename(length = length_1) # Join frames
+```
+
+```{r}
+HALKData$COMIDSim <- HALKData$COMID # Make dummy COMID variable
+```
+
+```{r}
+StructureSpecies <- filter(HALKData, InputData == "Y" & aging_structure_1 == "scale" & species_1 == "black_crappie") # Adjust as apprpriate for species-aging structure combination of interest
+```
+
+```{r}
+ApplicationData <- filter(HALKData, InputData == "N" & species_1 == "black_crappie")
+ApplicationData <- semi_join(ApplicationData, StructureSpecies, by = "COMID") # Same as above
+```
+
+```{r}
+levels_hierarchy <- c("species_1", "Cluster4", "Cluster7", "Cluster10", "Cluster15", "Cluster20", "Cluster25", "Cluster30", "Cluster35", "Cluster45", "Cluster60", "Cluster75", "Cluster100", "Cluster125", "Cluster175", "Cluster225", "Cluster300", "Cluster375", "Cluster475", "Cluster575", "Cluster725", "Cluster875", "Cluster1075", "Cluster1275", "Cluster1475", "Cluster1675", "Cluster1875", "Cluster2075", "Cluster2275", "Cluster2475", "Cluster2675", "Cluster2875", "Cluster3075", "Cluster3275", "Cluster3475", "Cluster3675", "Cluster3875", "Cluster4075", "Cluster4275", "Cluster4450", "Cluster4550", "Cluster4625", "Cluster4700", "Cluster4775", "Cluster4825", "Cluster4875", "Cluster4925", "Cluster4975", "Cluster5025",  "COMIDSim", "COMID") # Define the hierarchy of levels of interest in the HALK
+HALK <- make_halk(StructureSpecies, levels = levels_hierarchy) # Generate the HALK object
+```
+
+```{r}
+AppliedAges <- assign_ages(ApplicationData, HALK) # Estimate ages using the HALK
+```
+
